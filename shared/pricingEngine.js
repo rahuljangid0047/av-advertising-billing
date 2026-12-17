@@ -574,6 +574,140 @@ function syncSpecificFolderClientsAndJobs(db, rootPath) {
 }
 
 /**
+ * Syncs files picked directly in the user's browser (via directory picker)
+ * into clients, events, and print_jobs using the same parser and pricing rules.
+ */
+function syncBrowserSelectedFiles(db, watchRootLabel, files = [], options = {}) {
+  const safeFiles = Array.isArray(files) ? files : [];
+  const rawLabel = String(watchRootLabel || options.folderName || 'Selected Folder').trim() || 'Selected Folder';
+  const folderSlug = String(options.folderName || path.basename(rawLabel.replace(/[\\/]+$/, '')) || 'selected-folder')
+    .replace(/[^a-zA-Z0-9._ -]/g, '_')
+    .trim() || 'selected-folder';
+
+  const isWin = process.platform === 'win32';
+  const resolvedRoot = isWin && (/^[A-Za-z]:[\\/]/.test(rawLabel) || rawLabel.startsWith('\\\\'))
+    ? path.resolve(rawLabel)
+    : path.resolve(path.sep, 'browser-sync', folderSlug);
+
+  // Chromium <input webkitdirectory> prefixes every relativePath with the picked root folder name.
+  const splitEntries = safeFiles
+    .map((entry) => {
+      const rawRel = String((entry && (entry.relativePath || entry.webkitRelativePath || entry.name)) || '');
+      const parts = rawRel
+        .split(/[\\/]+/)
+        .map((s) => s.trim())
+        .filter((s) => s && s !== '.' && s !== '..');
+      return { entry, parts };
+    })
+    .filter((item) => item.parts.length >= 2);
+
+  const firstSegments = new Set(splitEntries.map((item) => item.parts[0].toLowerCase()));
+  const pickedFolderNorm = String(options.folderName || '').trim().toLowerCase();
+  const shouldStripRoot =
+    splitEntries.length > 0 &&
+    firstSegments.size === 1 &&
+    (options.stripRoot !== false) &&
+    (pickedFolderNorm ? firstSegments.has(pickedFolderNorm) : splitEntries.every((item) => item.parts.length >= 4));
+
+  const seenClientNorms = new Set();
+  const seenDateFolders = new Set();
+  const syncedPathsNorm = new Set();
+
+  let clientsCreated = 0;
+  let scanned = 0;
+  let created = 0;
+  let duplicateFormat = 0;
+  let duplicateFile = 0;
+  let verificationRequired = 0;
+  let skipped = 0;
+
+  const ts = nowIso();
+
+  for (const { entry, parts } of splitEntries) {
+    const relParts = shouldStripRoot ? parts.slice(1) : parts;
+    if (relParts.length < 3) {
+      skipped += 1;
+      continue;
+    }
+
+    const fullPath = path.join(resolvedRoot, ...relParts);
+    if (isIgnoredFile(fullPath)) {
+      continue;
+    }
+
+    scanned += 1;
+    syncedPathsNorm.add(path.resolve(fullPath).toLowerCase());
+
+    const clientName = relParts[0];
+    const clientNorm = normalizeText(clientName);
+    if (clientNorm && !seenClientNorms.has(clientNorm)) {
+      seenClientNorms.add(clientNorm);
+      const existingClient = db.prepare('SELECT id FROM clients WHERE name_normalized = ?').get(clientNorm);
+      if (!existingClient) clientsCreated += 1;
+    }
+
+    const dateFolderKey = `${clientNorm}::${relParts[1].toLowerCase()}`;
+    if (!seenDateFolders.has(dateFolderKey)) {
+      seenDateFolders.add(dateFolderKey);
+    }
+
+    const res = processDetectedFile(db, resolvedRoot, fullPath, {
+      fileSize: Number(entry.size) || 0,
+      silentStructureSkip: true,
+    });
+
+    if (res.outcome === 'created') {
+      created += 1;
+      if (res.job && res.job.status === 'Rate Verification Required') {
+        verificationRequired += 1;
+      }
+    } else if (res.outcome === 'duplicate_format') {
+      duplicateFormat += 1;
+    } else if (res.outcome === 'duplicate_file') {
+      duplicateFile += 1;
+    } else {
+      skipped += 1;
+    }
+  }
+
+  // Prune previously synced files under this virtual/resolved root that are no longer present
+  let deleted = 0;
+  if (scanned > 0) {
+    const rootNorm = resolvedRoot.toLowerCase();
+    const rootPrefix = rootNorm.endsWith(path.sep) ? rootNorm : `${rootNorm}${path.sep}`;
+    const existingTrackedFiles = db.prepare(`
+      SELECT id, full_path, full_path_normalized FROM job_files WHERE full_path_normalized LIKE ?
+    `).all(`${rootPrefix}%`);
+
+    for (const tf of existingTrackedFiles) {
+      if (!syncedPathsNorm.has(tf.full_path_normalized)) {
+        const delRes = processDeletedFile(db, tf.full_path);
+        if (delRes.outcome === 'job_deleted' || delRes.outcome === 'file_unlinked') {
+          deleted += 1;
+        }
+      }
+    }
+  }
+
+  return {
+    exists: true,
+    browserSynced: true,
+    watchRoot: resolvedRoot,
+    clientsCreated,
+    clientsTotal: seenClientNorms.size,
+    dateFoldersDetected: seenDateFolders.size,
+    scanned,
+    created,
+    deleted,
+    duplicateFormat,
+    duplicateFile,
+    verificationRequired,
+    skipped,
+    ts,
+  };
+}
+
+/**
  * Removes a deleted file from job_files and deletes the parent print_jobs row
  * if no remaining export files exist for that job.
  */
@@ -870,6 +1004,7 @@ module.exports = {
   ensureClientAndEvent,
   addMonitorLog,
   syncSpecificFolderClientsAndJobs,
+  syncBrowserSelectedFiles,
   refreshExistingJobsFromFilenames,
   recalculateJobsFromRateMaster,
 };

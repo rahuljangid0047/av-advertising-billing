@@ -84,6 +84,8 @@ export const api = {
   getMonitorStatus: () => request('/api/monitor/status'),
   updateSettings: (body) => request('/api/monitor/settings', { method: 'PUT', body: JSON.stringify(body) }),
   scanFolder: (body = {}) => request('/api/monitor/scan', { method: 'POST', body: JSON.stringify(body) }),
+  browseFolder: (body = {}) => request('/api/monitor/browse-folder', { method: 'POST', body: JSON.stringify(body) }),
+  syncBrowserFiles: (body) => request('/api/monitor/sync-browser-files', { method: 'POST', body: JSON.stringify(body) }),
 };
 
 export function createLocalFolderClient({ mode = 'local', agentUrl = 'http://127.0.0.1:4545', agentToken = '' } = {}) {

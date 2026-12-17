@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { FolderSync, Save, RefreshCw, CheckCircle2, AlertCircle, Terminal } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { FolderSync, FolderOpen, Save, RefreshCw, CheckCircle2, AlertCircle, Terminal } from 'lucide-react';
 import { api } from '../api';
 
 export default function MonitorSettingsTab({ monitorStatus, onRefresh }) {
@@ -15,12 +15,21 @@ export default function MonitorSettingsTab({ monitorStatus, onRefresh }) {
   });
   const [saving, setSaving] = useState(false);
   const [scanning, setScanning] = useState(false);
+  const [browsing, setBrowsing] = useState(false);
+  const [browserSyncedActive, setBrowserSyncedActive] = useState(false);
   const [message, setMessage] = useState('');
+  const folderInputRef = useRef(null);
+  const lastServerWatchFolderRef = useRef(null);
 
   useEffect(() => {
     if (monitorStatus?.settings) {
-      setForm({
-        watch_folder: monitorStatus.settings.watch_folder || 'D:\\Printing Work',
+      const serverWatch = monitorStatus.settings.watch_folder || 'D:\\Printing Work';
+      const watchChanged = lastServerWatchFolderRef.current !== serverWatch;
+      if (watchChanged) {
+        lastServerWatchFolderRef.current = serverWatch;
+      }
+      setForm((prev) => ({
+        watch_folder: watchChanged ? serverWatch : prev.watch_folder,
         business_name: monitorStatus.settings.business_name || 'AV Advertising',
         business_tagline: monitorStatus.settings.business_tagline || '',
         business_phone: monitorStatus.settings.business_phone || '',
@@ -28,7 +37,7 @@ export default function MonitorSettingsTab({ monitorStatus, onRefresh }) {
         business_address: monitorStatus.settings.business_address || '',
         business_gstin: monitorStatus.settings.business_gstin || '',
         invoice_prefix: monitorStatus.settings.invoice_prefix || 'AV',
-      });
+      }));
     }
   }, [monitorStatus]);
 
@@ -38,8 +47,11 @@ export default function MonitorSettingsTab({ monitorStatus, onRefresh }) {
     setMessage('');
     try {
       await api.updateSettings(form);
+      lastServerWatchFolderRef.current = form.watch_folder;
       setMessage('Settings saved successfully.');
       onRefresh();
+    } catch (err) {
+      setMessage(err.message || 'Failed to save settings.');
     } finally {
       setSaving(false);
     }
@@ -52,19 +64,110 @@ export default function MonitorSettingsTab({ monitorStatus, onRefresh }) {
       const res = await api.scanFolder({ watch_folder: form.watch_folder });
       const s = res.summary;
       if (!s.exists) {
-        setMessage(`Folder not found on this PC: ${res.watchFolder}`);
+        if (res.isCloud) {
+          setMessage(
+            `Cloud server cannot read local PC path "${res.watchFolder}" directly. Click "Select Folder" to pick this folder from your PC in the browser, or run locally (start-av-billing.bat).`
+          );
+        } else {
+          setMessage(`Folder not found on this PC: ${res.watchFolder}`);
+        }
       } else {
+        lastServerWatchFolderRef.current = res.watchFolder;
         setMessage(
           `Scan complete: ${s.scanned} file(s) checked, ${s.created} new job(s), ${s.duplicateFormat} additional format(s) linked.`
         );
       }
       onRefresh();
+    } catch (err) {
+      setMessage(err.message || 'Scan failed.');
     } finally {
       setScanning(false);
     }
   }
 
+  async function handleSelectFolder() {
+    setMessage('');
+    if (monitorStatus?.runtime?.canBrowseLocal) {
+      setBrowsing(true);
+      try {
+        const res = await api.browseFolder({ initial_path: form.watch_folder });
+        if (res.cancelled || !res.path) {
+          return;
+        }
+        lastServerWatchFolderRef.current = res.path;
+        setForm((prev) => ({ ...prev, watch_folder: res.path }));
+        setScanning(true);
+        const scanRes = await api.scanFolder({ watch_folder: res.path });
+        const s = scanRes.summary;
+        if (s.exists) {
+          setMessage(
+            `Selected & scanned "${res.path}": ${s.scanned} file(s) checked, ${s.created} new job(s), ${s.duplicateFormat} additional format(s) linked.`
+          );
+        } else {
+          setMessage(`Selected folder "${res.path}", but it could not be accessed.`);
+        }
+        onRefresh();
+        return;
+      } catch {
+        // Fallback to browser directory picker if native dialog is unavailable
+      } finally {
+        setBrowsing(false);
+        setScanning(false);
+      }
+    }
+
+    if (folderInputRef.current) {
+      folderInputRef.current.value = '';
+      folderInputRef.current.click();
+    }
+  }
+
+  async function handleBrowserFolderPicked(e) {
+    const fileList = Array.from(e.target.files || []);
+    if (fileList.length === 0) return;
+
+    const firstRel = fileList[0].webkitRelativePath || fileList[0].name || '';
+    const folderName = firstRel.includes('/') ? firstRel.split('/')[0] : 'Selected Folder';
+    const currentTrimmed = String(form.watch_folder || '').trim().replace(/[\\/]+$/, '');
+    const currentBase = currentTrimmed.split(/[\\/]+/).pop() || '';
+    const targetLabel =
+      currentTrimmed && currentBase.toLowerCase() === folderName.toLowerCase()
+        ? currentTrimmed
+        : folderName;
+
+    setScanning(true);
+    setMessage('');
+    try {
+      const filesPayload = fileList.map((file) => ({
+        relativePath: file.webkitRelativePath || file.name,
+        size: file.size,
+        lastModified: file.lastModified,
+      }));
+      const res = await api.syncBrowserFiles({
+        folderName,
+        watch_folder: targetLabel,
+        files: filesPayload,
+      });
+      const s = res.summary;
+      const savedPath = res.watchFolder || targetLabel;
+      lastServerWatchFolderRef.current = savedPath;
+      setForm((prev) => ({ ...prev, watch_folder: savedPath }));
+      setBrowserSyncedActive(true);
+      setMessage(
+        `Folder "${folderName}" synced: ${s.scanned} file(s) scanned, ${s.clientsTotal} client(s), ${s.created} new job(s), ${s.duplicateFormat} additional format(s) linked.`
+      );
+      onRefresh();
+    } catch (err) {
+      setMessage(err.message || 'Failed syncing selected folder.');
+    } finally {
+      setScanning(false);
+      if (folderInputRef.current) folderInputRef.current.value = '';
+    }
+  }
+
   const watcher = monitorStatus?.watcher;
+  const isCloud = Boolean(monitorStatus?.runtime?.isCloud);
+  const folderReady = Boolean(watcher?.folderExists || browserSyncedActive);
   const logs = monitorStatus?.logs || [];
 
   return (
@@ -79,14 +182,18 @@ export default function MonitorSettingsTab({ monitorStatus, onRefresh }) {
             </div>
             <span
               className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                watcher?.folderExists
+                folderReady
                   ? 'bg-emerald-50 text-emerald-700'
                   : 'bg-amber-100 text-amber-800'
               }`}
             >
-              {watcher?.folderExists ? (
+              {folderReady ? (
                 <>
-                  <CheckCircle2 className="h-3 w-3" /> Folder Ready
+                  <CheckCircle2 className="h-3 w-3" /> {browserSyncedActive && isCloud ? 'Folder Synced' : 'Folder Ready'}
+                </>
+              ) : isCloud ? (
+                <>
+                  <AlertCircle className="h-3 w-3" /> Select Folder on PC
                 </>
               ) : (
                 <>
@@ -102,21 +209,40 @@ export default function MonitorSettingsTab({ monitorStatus, onRefresh }) {
             </div>
           )}
 
+          <input
+            ref={folderInputRef}
+            type="file"
+            webkitdirectory=""
+            directory=""
+            multiple
+            className="hidden"
+            onChange={handleBrowserFolderPicked}
+          />
+
           <form onSubmit={handleSaveSettings} className="mt-4 space-y-3">
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700">Monitored Printing Folder Path</label>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2 sm:flex-nowrap">
                 <input
                   type="text"
                   value={form.watch_folder}
                   onChange={(e) => setForm({ ...form, watch_folder: e.target.value })}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
+                  className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
                   required
                 />
                 <button
                   type="button"
+                  onClick={handleSelectFolder}
+                  disabled={browsing || scanning}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  <FolderOpen className="h-3.5 w-3.5 text-indigo-600" />
+                  {browsing ? 'Opening...' : 'Select Folder'}
+                </button>
+                <button
+                  type="button"
                   onClick={handleScanNow}
-                  disabled={scanning}
+                  disabled={scanning || browsing}
                   className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${scanning ? 'animate-spin' : ''}`} />

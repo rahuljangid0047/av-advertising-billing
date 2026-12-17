@@ -7,9 +7,12 @@
     "start": "node server/index.js",
     "monitor": "node agent/monitor.js",
     "local-agent": "node agent/localFolderAgent.js",
-    "build": "npm --prefix client run build",
+    "build": "node scripts/build.js",
     "dev:client": "npm --prefix client run dev",
     "test": "node --test tests/pricingEngine.test.js tests/localFolderScanner.test.js"
+  },
+  "engines": {
+    "node": "24.x"
   },
   "keywords": [
     "printing",

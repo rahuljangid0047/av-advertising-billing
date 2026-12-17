@@ -41,20 +41,26 @@ function createApp(options = {}) {
   }
 
   // Detect external writes from the standalone Windows monitoring agent via SQLite data_version
-  let lastDataVersion = db.prepare('PRAGMA data_version').get().data_version;
-  const dbPollTimer = setInterval(() => {
-    try {
-      const currentVersion = db.prepare('PRAGMA data_version').get().data_version;
-      if (currentVersion !== lastDataVersion) {
-        lastDataVersion = currentVersion;
-        if (sseClients.size > 0) {
-          broadcast({ type: 'db_changed' });
+  let dbPollTimer = null;
+  if (!options.serverless) {
+    let lastDataVersion = db.prepare('PRAGMA data_version').get().data_version;
+    dbPollTimer = setInterval(() => {
+      try {
+        const currentVersion = db.prepare('PRAGMA data_version').get().data_version;
+        if (currentVersion !== lastDataVersion) {
+          lastDataVersion = currentVersion;
+          if (sseClients.size > 0) {
+            broadcast({ type: 'db_changed' });
+          }
         }
+      } catch {
+        // Ignore if DB closed during shutdown
       }
-    } catch {
-      // Ignore if DB closed during shutdown
+    }, 1200);
+    if (typeof dbPollTimer.unref === 'function') {
+      dbPollTimer.unref();
     }
-  }, 1200);
+  }
 
   app.use(express.json({ limit: '5mb' }));
 
@@ -93,7 +99,9 @@ function createApp(options = {}) {
   });
 
   async function close() {
-    clearInterval(dbPollTimer);
+    if (dbPollTimer) {
+      clearInterval(dbPollTimer);
+    }
     if (watcher) {
       await watcher.stop();
     }

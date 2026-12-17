@@ -1,8 +1,11 @@
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 
-const DEFAULT_DATA_DIR = path.resolve(__dirname, '..', 'data');
+const DEFAULT_DATA_DIR = process.env.VERCEL
+  ? path.join(os.tmpdir(), 'av-advertising-data')
+  : path.resolve(__dirname, '..', 'data');
 const DEFAULT_DB_PATH = process.env.AV_DB_PATH
   ? path.resolve(process.env.AV_DB_PATH)
   : path.join(DEFAULT_DATA_DIR, 'av_advertising.db');

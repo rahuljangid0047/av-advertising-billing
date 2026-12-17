@@ -1,0 +1,26 @@
+# Environment files
+.env
+.env.*
+*.env
+
+# Dependencies
+node_modules/
+client/node_modules/
+
+# Build output
+client/dist/
+
+# Local SQLite database & runtime tokens
+data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+.agent_token
+
+# Logs & OS files
+*.log
+npm-debug.log*
+Thumbs.db
+desktop.ini
+.DS_Store

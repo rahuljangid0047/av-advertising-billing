@@ -1,0 +1,19 @@
+{
+  "name": "av-advertising-client",
+  "private": true,
+  "version": "1.0.0",
+  "type": "commonjs",
+  "scripts": {
+    "build": "node build.js"
+  },
+  "dependencies": {
+    "lucide-react": "^0.511.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "esbuild-wasm": "^0.25.5",
+    "postcss": "^8.5.3",
+    "tailwindcss": "^3.4.17"
+  }
+}

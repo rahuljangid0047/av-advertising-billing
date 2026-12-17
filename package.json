@@ -1,0 +1,30 @@
+{
+  "name": "av-advertising-billing",
+  "version": "1.0.0",
+  "description": "AV Advertising Automatic Client-Wise Pricing, Ledger & D:\\Printing Work Billing Engine",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "monitor": "node agent/monitor.js",
+    "local-agent": "node agent/localFolderAgent.js",
+    "build": "npm --prefix client run build",
+    "dev:client": "npm --prefix client run dev",
+    "test": "node --test tests/pricingEngine.test.js tests/localFolderScanner.test.js"
+  },
+  "keywords": [
+    "printing",
+    "billing",
+    "rate-master",
+    "ledger",
+    "invoice"
+  ],
+  "author": "AV Advertising",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "chokidar": "^4.0.3",
+    "exceljs": "^4.4.0",
+    "express": "^5.1.0",
+    "pdfkit": "^0.17.1"
+  }
+}

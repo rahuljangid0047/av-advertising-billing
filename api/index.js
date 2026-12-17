@@ -1,16 +1,15 @@
 const { createApp } = require('../server/index');
+const { createServerlessAppHandler } = require('../shared/blobDbSync');
 
-let cachedApp = null;
+let cachedHandler = null;
 
-function getExpressApp() {
-  if (!cachedApp) {
-    const instance = createApp({ embedMonitor: false, serverless: true });
-    cachedApp = instance.app;
+function getHandler() {
+  if (!cachedHandler) {
+    cachedHandler = createServerlessAppHandler({ createAppFn: createApp });
   }
-  return cachedApp;
+  return cachedHandler;
 }
 
 module.exports = (req, res) => {
-  const app = getExpressApp();
-  return app(req, res);
+  return getHandler().handleRequest(req, res);
 };

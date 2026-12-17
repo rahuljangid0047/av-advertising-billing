@@ -110,8 +110,31 @@ export default function App() {
     }
   }, [loadAll, monitorStatus]);
 
-  // Real-time SSE connection so D:\Printing Work changes update the website immediately
+  const refreshBillingData = useCallback(async () => {
+    try {
+      const [dashRes, ratesRes, clientsRes, jobsRes, invRes] = await Promise.all([
+        api.getDashboard(),
+        api.getRates(),
+        api.getClients(),
+        api.getJobs(),
+        api.getInvoices(),
+      ]);
+      setDashboard(dashRes);
+      setRates(ratesRes.rates || []);
+      setClients(clientsRes.clients || []);
+      setJobs(jobsRes.jobs || []);
+      setInvoices(invRes.invoices || []);
+    } catch (err) {
+      console.error('Failed refreshing data:', err);
+    }
+  }, []);
+
+  // Real-time SSE connection only when running locally (Vercel serverless uses persistent Blob DB)
   useEffect(() => {
+    if (!monitorStatus || monitorStatus?.runtime?.isCloud) {
+      setLiveConnected(false);
+      return undefined;
+    }
     const es = new EventSource('/api/monitor/stream');
     es.onopen = () => setLiveConnected(true);
     es.onerror = () => setLiveConnected(false);
@@ -128,7 +151,7 @@ export default function App() {
     return () => {
       es.close();
     };
-  }, [loadAll]);
+  }, [loadAll, monitorStatus?.runtime?.isCloud]);
 
   function handleNavigate(tabId, opts = {}) {
     if (opts.status) setJobStatusFilter(opts.status);
@@ -182,13 +205,21 @@ export default function App() {
             )}
             <span
               className={`hidden items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium sm:inline-flex ${
-                liveConnected
+                monitorStatus?.runtime?.isCloud || liveConnected
                   ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
                   : 'bg-slate-100 text-slate-500'
               }`}
             >
-              <Radio className={`h-3.5 w-3.5 ${liveConnected ? 'animate-pulse text-emerald-600' : ''}`} />
-              {liveConnected ? 'Live DB Sync' : 'Connecting...'}
+              <Radio
+                className={`h-3.5 w-3.5 ${
+                  monitorStatus?.runtime?.isCloud || liveConnected ? 'animate-pulse text-emerald-600' : ''
+                }`}
+              />
+              {monitorStatus?.runtime?.isCloud
+                ? 'Cloud DB Synced'
+                : liveConnected
+                  ? 'Live DB Sync'
+                  : 'Connecting...'}
             </span>
             <button
               type="button"
@@ -241,12 +272,12 @@ export default function App() {
             rates={rates}
             onSelectClient={handleSelectClient}
             onNavigate={handleNavigate}
-            onRefresh={loadAll}
+            onRefresh={refreshBillingData}
           />
         )}
 
         {activeTab === 'rates' && (
-          <RateMasterTab rates={rates} onRefresh={loadAll} />
+          <RateMasterTab rates={rates} onRefresh={refreshBillingData} />
         )}
 
         {activeTab === 'clients' && (
@@ -255,7 +286,7 @@ export default function App() {
             rates={rates}
             selectedClientId={selectedClientId}
             onSelectClient={setSelectedClientId}
-            onRefresh={loadAll}
+            onRefresh={refreshBillingData}
             onInvoiceGenerated={() => setActiveTab('invoices')}
           />
         )}
@@ -266,7 +297,7 @@ export default function App() {
             rates={rates}
             statusFilter={jobStatusFilter}
             onStatusFilterChange={setJobStatusFilter}
-            onRefresh={loadAll}
+            onRefresh={refreshBillingData}
             onSelectClient={handleSelectClient}
           />
         )}
@@ -275,7 +306,7 @@ export default function App() {
           <InvoicesTab
             invoices={invoices}
             clients={clients}
-            onRefresh={loadAll}
+            onRefresh={refreshBillingData}
           />
         )}
 

@@ -76,8 +76,13 @@ export default function RateMasterTab({ rates, onRefresh }) {
   }
 
   async function handleToggleActive(r) {
-    await api.updateRate(r.id, { is_active: r.is_active ? 0 : 1 });
-    onRefresh();
+    setError('');
+    try {
+      await api.updateRate(r.id, { is_active: r.is_active ? 0 : 1 });
+      await onRefresh();
+    } catch (err) {
+      setError(err.message || 'Failed to update rate status.');
+    }
   }
 
   async function handleDelete(r) {
@@ -85,9 +90,14 @@ export default function RateMasterTab({ rates, onRefresh }) {
     if (!window.confirm(`Delete rate for "${label}"? Previous billed jobs will NOT be affected.`)) {
       return;
     }
-    await api.deleteRate(r.id);
-    if (editingId === r.id) resetForm();
-    onRefresh();
+    setError('');
+    try {
+      await api.deleteRate(r.id);
+      if (editingId === r.id) resetForm();
+      await onRefresh();
+    } catch (err) {
+      setError(err.message || 'Failed to delete rate.');
+    }
   }
 
   const duplicateExists = rates.some((r) => r.has_duplicate_combo);

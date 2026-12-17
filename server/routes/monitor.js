@@ -158,15 +158,21 @@ function createMonitorRouter(db, { broadcast, sseClients, getWatcherStatus }) {
   router.post('/sync-browser-files', (req, res) => {
     const body = req.body || {};
     const files = Array.isArray(body.files) ? body.files : [];
+    const directories = Array.isArray(body.directories) ? body.directories : [];
+    const allowEmpty = Boolean(body.allowEmpty);
     const folderName = String(body.folderName || '').trim();
     const rawWatchFolder = String(body.watch_folder || folderName || '').trim();
 
-    if (files.length === 0) {
+    if (files.length === 0 && !allowEmpty) {
       return res.status(400).json({ error: 'Selected folder contains no files to scan.' });
     }
 
     const label = rawWatchFolder || folderName || 'Selected Folder';
-    const summary = syncBrowserSelectedFiles(db, label, files, { folderName });
+    const summary = syncBrowserSelectedFiles(db, label, files, {
+      folderName,
+      directories,
+      allowEmpty,
+    });
 
     if (label) {
       setSetting(db, 'watch_folder', label);
@@ -176,7 +182,7 @@ function createMonitorRouter(db, { broadcast, sseClients, getWatcherStatus }) {
     addMonitorLog(db, {
       eventType: 'scan',
       filePath: label,
-      message: `Browser folder sync of "${label}": ${summary.scanned} supported file(s), ${summary.clientsTotal} client(s) (${summary.clientsCreated} new), ${summary.created} new job(s), ${summary.duplicateFormat} linked export(s).`,
+      message: `Browser folder sync of "${label}": ${summary.scanned} supported file(s), ${summary.clientsTotal} client(s) (${summary.clientsCreated} new), ${summary.created} new job(s), ${summary.deleted} deleted, ${summary.duplicateFormat} linked export(s).`,
     });
 
     broadcast({ type: 'settings_updated', settings: updated });

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   LayoutDashboard,
   Tags,
@@ -10,6 +10,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { api } from './api';
+import { resyncSavedFolder } from './folderSync';
 import DashboardTab from './components/DashboardTab';
 import RateMasterTab from './components/RateMasterTab';
 import ClientsLedgerTab from './components/ClientsLedgerTab';
@@ -39,6 +40,8 @@ export default function App() {
   const [jobStatusFilter, setJobStatusFilter] = useState('ALL');
   const [liveConnected, setLiveConnected] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [syncedFolderInfo, setSyncedFolderInfo] = useState(null);
+  const didInitialAutoSyncRef = useRef(false);
 
   const loadAll = useCallback(async () => {
     setSyncing(true);
@@ -57,16 +60,55 @@ export default function App() {
       setJobs(jobsRes.jobs || []);
       setInvoices(invRes.invoices || []);
       setMonitorStatus(monRes);
+      return monRes;
     } catch (err) {
       console.error('Failed loading data:', err);
+      return null;
     } finally {
       setSyncing(false);
     }
   }, []);
 
   useEffect(() => {
-    loadAll();
+    let active = true;
+    (async () => {
+      const monRes = await loadAll();
+      if (!active || didInitialAutoSyncRef.current) return;
+      didInitialAutoSyncRef.current = true;
+
+      if (monRes?.runtime?.isCloud) {
+        const resync = await resyncSavedFolder({ interactive: false });
+        if (!active) return;
+        if (resync.synced) {
+          setSyncedFolderInfo({ folderName: resync.folderName, needsPermission: false });
+          await loadAll();
+        } else if (resync.hasHandle && resync.needsPermission) {
+          setSyncedFolderInfo({ folderName: resync.folderName, needsPermission: true });
+        }
+      }
+    })();
+    return () => {
+      active = false;
+    };
   }, [loadAll]);
+
+  const handleRefresh = useCallback(async () => {
+    setSyncing(true);
+    try {
+      if (monitorStatus?.runtime?.isCloud) {
+        const resync = await resyncSavedFolder({ interactive: true });
+        if (resync.synced) {
+          setSyncedFolderInfo({ folderName: resync.folderName, needsPermission: false });
+        } else if (resync.hasHandle && resync.needsPermission) {
+          setSyncedFolderInfo({ folderName: resync.folderName, needsPermission: true });
+        }
+      } else {
+        await api.scanFolder().catch(() => null);
+      }
+    } finally {
+      await loadAll();
+    }
+  }, [loadAll, monitorStatus]);
 
   // Real-time SSE connection so D:\Printing Work changes update the website immediately
   useEffect(() => {
@@ -120,6 +162,24 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2.5">
+            {syncedFolderInfo?.folderName && (
+              <button
+                type="button"
+                onClick={handleRefresh}
+                disabled={syncing}
+                title="Re-scan synced folder from this PC"
+                className={`hidden items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition sm:inline-flex ${
+                  syncedFolderInfo.needsPermission
+                    ? 'bg-amber-100 text-amber-800 ring-1 ring-amber-300 hover:bg-amber-200'
+                    : 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 hover:bg-indigo-100'
+                }`}
+              >
+                <FolderSync className="h-3.5 w-3.5" />
+                {syncedFolderInfo.needsPermission
+                  ? `Sync Folder: ${syncedFolderInfo.folderName}`
+                  : `Synced: ${syncedFolderInfo.folderName}`}
+              </button>
+            )}
             <span
               className={`hidden items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium sm:inline-flex ${
                 liveConnected
@@ -132,8 +192,9 @@ export default function App() {
             </span>
             <button
               type="button"
-              onClick={loadAll}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              onClick={handleRefresh}
+              disabled={syncing}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
               Refresh
@@ -222,6 +283,7 @@ export default function App() {
           <MonitorSettingsTab
             monitorStatus={monitorStatus}
             onRefresh={loadAll}
+            onFolderSynced={setSyncedFolderInfo}
           />
         )}
       </main>

@@ -623,6 +623,42 @@ function syncBrowserSelectedFiles(db, watchRootLabel, files = [], options = {}) 
 
   const ts = nowIso();
 
+  // Also ensure any empty client/date subfolders passed from DirectoryHandle are registered
+  const safeDirs = Array.isArray(options.directories) ? options.directories : [];
+  for (const rawDir of safeDirs) {
+    const dirParts = String(rawDir || '')
+      .split(/[\\/]+/)
+      .map((s) => s.trim())
+      .filter((s) => s && s !== '.' && s !== '..');
+    const relDirParts =
+      pickedFolderNorm && dirParts.length > 0 && dirParts[0].toLowerCase() === pickedFolderNorm
+        ? dirParts.slice(1)
+        : dirParts;
+    if (relDirParts.length >= 1) {
+      const cName = relDirParts[0];
+      const cNorm = normalizeText(cName);
+      if (cNorm && !seenClientNorms.has(cNorm)) {
+        seenClientNorms.add(cNorm);
+        let cRow = db.prepare('SELECT id FROM clients WHERE name_normalized = ?').get(cNorm);
+        if (!cRow) {
+          db.prepare(`
+            INSERT INTO clients (name, name_normalized, created_at, updated_at)
+            VALUES (?, ?, ?, ?)
+          `).run(cName, cNorm, ts, ts);
+          clientsCreated += 1;
+        }
+      }
+      if (relDirParts.length === 2) {
+        const dName = relDirParts[1];
+        const dInfo = parseDateMonthFolder(dName);
+        if (dInfo.isDateMonthFolder) {
+          ensureClientAndEvent(db, cName, dName, ts, dInfo.detectedDate || todayDate());
+          seenDateFolders.add(`${cNorm}::${dName.toLowerCase()}`);
+        }
+      }
+    }
+  }
+
   for (const { entry, parts } of splitEntries) {
     const relParts = shouldStripRoot ? parts.slice(1) : parts;
     if (relParts.length < 3) {
@@ -672,7 +708,7 @@ function syncBrowserSelectedFiles(db, watchRootLabel, files = [], options = {}) 
 
   // Prune previously synced files under this virtual/resolved root that are no longer present
   let deleted = 0;
-  if (scanned > 0) {
+  if (scanned > 0 || options.allowEmpty) {
     const rootNorm = resolvedRoot.toLowerCase();
     const rootPrefix = rootNorm.endsWith(path.sep) ? rootNorm : `${rootNorm}${path.sep}`;
     const existingTrackedFiles = db.prepare(`

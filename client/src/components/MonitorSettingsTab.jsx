@@ -1,10 +1,18 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { FolderSync, FolderOpen, Save, RefreshCw, CheckCircle2, AlertCircle, Terminal } from 'lucide-react';
 import { api } from '../api';
+import {
+  pickDirectoryHandle,
+  syncDirectoryHandleToServer,
+  syncInputFileListToServer,
+  resyncSavedFolder,
+  getSavedFolderMeta,
+} from '../folderSync';
 
-export default function MonitorSettingsTab({ monitorStatus, onRefresh }) {
+export default function MonitorSettingsTab({ monitorStatus, onRefresh, onFolderSynced }) {
+  const initialMeta = getSavedFolderMeta();
   const [form, setForm] = useState({
-    watch_folder: 'D:\\Printing Work',
+    watch_folder: initialMeta?.watchFolder || 'D:\\Printing Work',
     business_name: 'AV Advertising',
     business_tagline: '',
     business_phone: '',
@@ -16,7 +24,7 @@ export default function MonitorSettingsTab({ monitorStatus, onRefresh }) {
   const [saving, setSaving] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [browsing, setBrowsing] = useState(false);
-  const [browserSyncedActive, setBrowserSyncedActive] = useState(false);
+  const [browserSyncedActive, setBrowserSyncedActive] = useState(Boolean(initialMeta?.handlePersisted));
   const [message, setMessage] = useState('');
   const folderInputRef = useRef(null);
   const lastServerWatchFolderRef = useRef(null);
@@ -24,12 +32,19 @@ export default function MonitorSettingsTab({ monitorStatus, onRefresh }) {
   useEffect(() => {
     if (monitorStatus?.settings) {
       const serverWatch = monitorStatus.settings.watch_folder || 'D:\\Printing Work';
-      const watchChanged = lastServerWatchFolderRef.current !== serverWatch;
+      const savedMeta = getSavedFolderMeta();
+      const effectiveWatch =
+        monitorStatus?.runtime?.isCloud &&
+        serverWatch === 'D:\\Printing Work' &&
+        savedMeta?.watchFolder
+          ? savedMeta.watchFolder
+          : serverWatch;
+      const watchChanged = lastServerWatchFolderRef.current !== effectiveWatch;
       if (watchChanged) {
-        lastServerWatchFolderRef.current = serverWatch;
+        lastServerWatchFolderRef.current = effectiveWatch;
       }
       setForm((prev) => ({
-        watch_folder: watchChanged ? serverWatch : prev.watch_folder,
+        watch_folder: watchChanged ? effectiveWatch : prev.watch_folder,
         business_name: monitorStatus.settings.business_name || 'AV Advertising',
         business_tagline: monitorStatus.settings.business_tagline || '',
         business_phone: monitorStatus.settings.business_phone || '',
@@ -57,20 +72,47 @@ export default function MonitorSettingsTab({ monitorStatus, onRefresh }) {
     }
   }
 
+  function applySyncedResult(res) {
+    const s = res.summary;
+    const savedPath = res.watchFolder || res.folderName;
+    lastServerWatchFolderRef.current = savedPath;
+    setForm((prev) => ({ ...prev, watch_folder: savedPath }));
+    setBrowserSyncedActive(true);
+    if (typeof onFolderSynced === 'function') {
+      onFolderSynced({ folderName: res.folderName, needsPermission: false });
+    }
+    setMessage(
+      `Folder "${res.folderName}" synced & remembered on this PC: ${s.scanned} file(s) scanned, ${s.clientsTotal} client(s), ${s.created} new job(s), ${s.deleted || 0} removed, ${s.duplicateFormat} additional format(s) linked.`
+    );
+  }
+
   async function handleScanNow() {
     setScanning(true);
     setMessage('');
     try {
+      if (monitorStatus?.runtime?.isCloud) {
+        const resync = await resyncSavedFolder({
+          interactive: true,
+          preferredWatchFolder: form.watch_folder,
+        });
+        if (resync.synced) {
+          applySyncedResult(resync);
+          onRefresh();
+          return;
+        }
+        if (resync.error) {
+          setMessage(resync.error);
+        }
+        // No saved handle yet (or permission skipped) -> trigger folder picker right away
+        setScanning(false);
+        await handleSelectFolder();
+        return;
+      }
+
       const res = await api.scanFolder({ watch_folder: form.watch_folder });
       const s = res.summary;
       if (!s.exists) {
-        if (res.isCloud) {
-          setMessage(
-            `Cloud server cannot read local PC path "${res.watchFolder}" directly. Click "Select Folder" to pick this folder from your PC in the browser, or run locally (start-av-billing.bat).`
-          );
-        } else {
-          setMessage(`Folder not found on this PC: ${res.watchFolder}`);
-        }
+        setMessage(`Folder not found on this PC: ${res.watchFolder}`);
       } else {
         lastServerWatchFolderRef.current = res.watchFolder;
         setMessage(
@@ -116,6 +158,26 @@ export default function MonitorSettingsTab({ monitorStatus, onRefresh }) {
       }
     }
 
+    // Try modern persistent File System Access API (remembers folder handle on this PC)
+    const picked = await pickDirectoryHandle();
+    if (picked.status === 'cancelled') {
+      return;
+    }
+    if (picked.status === 'ok' && picked.handle) {
+      setScanning(true);
+      try {
+        const syncRes = await syncDirectoryHandleToServer(picked.handle, form.watch_folder);
+        applySyncedResult(syncRes);
+        onRefresh();
+      } catch (err) {
+        setMessage(err.message || 'Failed scanning selected folder.');
+      } finally {
+        setScanning(false);
+      }
+      return;
+    }
+
+    // Fallback to <input webkitdirectory> if showDirectoryPicker is unavailable
     if (folderInputRef.current) {
       folderInputRef.current.value = '';
       folderInputRef.current.click();
@@ -126,37 +188,14 @@ export default function MonitorSettingsTab({ monitorStatus, onRefresh }) {
     const fileList = Array.from(e.target.files || []);
     if (fileList.length === 0) return;
 
-    const firstRel = fileList[0].webkitRelativePath || fileList[0].name || '';
-    const folderName = firstRel.includes('/') ? firstRel.split('/')[0] : 'Selected Folder';
-    const currentTrimmed = String(form.watch_folder || '').trim().replace(/[\\/]+$/, '');
-    const currentBase = currentTrimmed.split(/[\\/]+/).pop() || '';
-    const targetLabel =
-      currentTrimmed && currentBase.toLowerCase() === folderName.toLowerCase()
-        ? currentTrimmed
-        : folderName;
-
     setScanning(true);
     setMessage('');
     try {
-      const filesPayload = fileList.map((file) => ({
-        relativePath: file.webkitRelativePath || file.name,
-        size: file.size,
-        lastModified: file.lastModified,
-      }));
-      const res = await api.syncBrowserFiles({
-        folderName,
-        watch_folder: targetLabel,
-        files: filesPayload,
-      });
-      const s = res.summary;
-      const savedPath = res.watchFolder || targetLabel;
-      lastServerWatchFolderRef.current = savedPath;
-      setForm((prev) => ({ ...prev, watch_folder: savedPath }));
-      setBrowserSyncedActive(true);
-      setMessage(
-        `Folder "${folderName}" synced: ${s.scanned} file(s) scanned, ${s.clientsTotal} client(s), ${s.created} new job(s), ${s.duplicateFormat} additional format(s) linked.`
-      );
-      onRefresh();
+      const syncRes = await syncInputFileListToServer(fileList, form.watch_folder);
+      if (syncRes.synced) {
+        applySyncedResult(syncRes);
+        onRefresh();
+      }
     } catch (err) {
       setMessage(err.message || 'Failed syncing selected folder.');
     } finally {

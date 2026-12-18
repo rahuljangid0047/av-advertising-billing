@@ -725,6 +725,9 @@ function syncBrowserSelectedFiles(db, watchRootLabel, files = [], options = {}) 
     }
   }
 
+  // Ensure existing un-overridden jobs benefit from any updated parser/material rules
+  refreshExistingJobsFromFilenames(db);
+
   return {
     exists: true,
     browserSynced: true,

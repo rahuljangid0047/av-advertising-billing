@@ -302,6 +302,38 @@ function fuzzyCorrectToken(word, lookups) {
   return word;
 }
 
+function collapseMatchedMaterials(matched) {
+  const byCanon = new Map();
+  for (const item of matched) {
+    const canon = getCanonicalMaterialType(item.display);
+    const canonNorm = normalizeMaterial(canon);
+    const parent = getParentMaterial(canon);
+    const parentNorm = normalizeMaterial(parent);
+    if (!byCanon.has(canonNorm)) {
+      byCanon.set(canonNorm, {
+        display: canon,
+        normalized: canonNorm,
+        parentNorm,
+        isSpecificType: canonNorm !== parentNorm,
+      });
+    }
+  }
+
+  const list = Array.from(byCanon.values());
+  const specificParents = new Set(list.filter((x) => x.isSpecificType).map((x) => x.parentNorm));
+  const hasVinylWithSunboard = list.some(
+    (x) => x.normalized === 'solvent vinyl with sunboard' || x.normalized === 'eco vinyl with sunboard'
+  );
+
+  return list
+    .filter((x) => {
+      if (!x.isSpecificType && specificParents.has(x.normalized)) return false;
+      if (hasVinylWithSunboard && x.normalized === 'sunboard') return false;
+      return true;
+    })
+    .map(({ display, normalized }) => ({ display, normalized }));
+}
+
 function findMaterialMatches(cleanedStem, candidateMaterials) {
   const uniqueNorm = new Map();
   for (const mat of candidateMaterials) {
@@ -337,7 +369,7 @@ function findMaterialMatches(cleanedStem, candidateMaterials) {
       }
     }
     if (matched.length > 0) {
-      return matched;
+      return collapseMatchedMaterials(matched);
     }
   }
 

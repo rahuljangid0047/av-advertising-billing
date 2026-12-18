@@ -353,6 +353,11 @@ test('AI fuzzy material detection, bulk client delete, and unsync folder work en
   assert.equal(blackback.materialType, 'Black Back Flex');
   assert.equal(blackback.material, 'Flex');
 
+  const blackbackWithFlex = parseJobFilename('7_7x7ft blackback flex 1pcs.tif');
+  assert.equal(blackbackWithFlex.ambiguous, false);
+  assert.equal(blackbackWithFlex.materialType, 'Black Back Flex');
+  assert.equal(blackbackWithFlex.material, 'Flex');
+
   const matteTypo = parseJobFilename('2x4ft matte fler 2pcs.tif');
   assert.equal(matteTypo.ambiguous, false);
   assert.equal(matteTypo.materialType, 'Matte Flex');

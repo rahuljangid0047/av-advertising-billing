@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   Search,
   Edit3,
@@ -204,6 +204,48 @@ export default function JobsQueueTab({
     }
   }
 
+  const topScrollRef = useRef(null);
+  const tableScrollRef = useRef(null);
+  const scrollingSourceRef = useRef(null);
+  const [tableScrollWidth, setTableScrollWidth] = useState(0);
+
+  useEffect(() => {
+    const el = tableScrollRef.current;
+    if (!el) return undefined;
+    const syncWidth = () => setTableScrollWidth(el.scrollWidth || 0);
+    syncWidth();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(syncWidth);
+      ro.observe(el);
+      if (el.firstElementChild) ro.observe(el.firstElementChild);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', syncWidth);
+    return () => window.removeEventListener('resize', syncWidth);
+  }, [filtered.length]);
+
+  function handleTopScroll() {
+    if (scrollingSourceRef.current === 'table') return;
+    scrollingSourceRef.current = 'top';
+    if (tableScrollRef.current && topScrollRef.current) {
+      tableScrollRef.current.scrollLeft = topScrollRef.current.scrollLeft;
+    }
+    requestAnimationFrame(() => {
+      scrollingSourceRef.current = null;
+    });
+  }
+
+  function handleTableScroll() {
+    if (scrollingSourceRef.current === 'top') return;
+    scrollingSourceRef.current = 'table';
+    if (topScrollRef.current && tableScrollRef.current) {
+      topScrollRef.current.scrollLeft = tableScrollRef.current.scrollLeft;
+    }
+    requestAnimationFrame(() => {
+      scrollingSourceRef.current = null;
+    });
+  }
+
   return (
     <div className="space-y-4">
       <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -354,7 +396,14 @@ export default function JobsQueueTab({
       </div>
 
       <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <div className="overflow-x-auto">
+        <div
+          ref={topScrollRef}
+          onScroll={handleTopScroll}
+          className="overflow-x-auto border-b border-slate-100 bg-slate-50/70"
+        >
+          <div style={{ width: `${tableScrollWidth}px`, height: '1px' }} />
+        </div>
+        <div ref={tableScrollRef} onScroll={handleTableScroll} className="overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead className="bg-slate-50 text-xs font-medium text-slate-500">
               <tr>

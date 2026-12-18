@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { FolderSync, FolderOpen, Save, RefreshCw, CheckCircle2, AlertCircle, Terminal } from 'lucide-react';
+import { FolderSync, FolderOpen, Save, RefreshCw, CheckCircle2, AlertCircle, Terminal, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import {
   pickDirectoryHandle,
@@ -7,6 +7,7 @@ import {
   syncInputFileListToServer,
   resyncSavedFolder,
   getSavedFolderMeta,
+  clearSavedSyncedFolder,
 } from '../folderSync';
 
 export default function MonitorSettingsTab({ monitorStatus, onRefresh, onFolderSynced }) {
@@ -24,6 +25,7 @@ export default function MonitorSettingsTab({ monitorStatus, onRefresh, onFolderS
   const [saving, setSaving] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [browsing, setBrowsing] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const [browserSyncedActive, setBrowserSyncedActive] = useState(Boolean(initialMeta?.handlePersisted));
   const [message, setMessage] = useState('');
   const folderInputRef = useRef(null);
@@ -204,6 +206,37 @@ export default function MonitorSettingsTab({ monitorStatus, onRefresh, onFolderS
     }
   }
 
+  async function handleRemoveSyncedFolder() {
+    if (
+      !window.confirm(
+        'Remove synced folder and delete all synced folder jobs/clients from the website? Your original files on PC will NOT be deleted.'
+      )
+    ) {
+      return;
+    }
+    setRemoving(true);
+    setMessage('');
+    try {
+      const res = await api.unsyncFolder();
+      await clearSavedSyncedFolder();
+      const resetPath = res.watchFolder || 'D:\\Printing Work';
+      lastServerWatchFolderRef.current = resetPath;
+      setForm((prev) => ({ ...prev, watch_folder: resetPath }));
+      setBrowserSyncedActive(false);
+      if (typeof onFolderSynced === 'function') {
+        onFolderSynced(null);
+      }
+      setMessage(
+        `Synced folder removed: ${res.deletedJobs || 0} synced job(s) and ${res.deletedClients || 0} client(s) removed from website.`
+      );
+      onRefresh();
+    } catch (err) {
+      setMessage(err.message || 'Failed removing synced folder.');
+    } finally {
+      setRemoving(false);
+    }
+  }
+
   const watcher = monitorStatus?.watcher;
   const isCloud = Boolean(monitorStatus?.runtime?.isCloud);
   const folderReady = Boolean(watcher?.folderExists || browserSyncedActive);
@@ -281,16 +314,27 @@ export default function MonitorSettingsTab({ monitorStatus, onRefresh, onFolderS
                 <button
                   type="button"
                   onClick={handleScanNow}
-                  disabled={scanning || browsing}
+                  disabled={scanning || browsing || removing}
                   className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${scanning ? 'animate-spin' : ''}`} />
                   Scan Now
                 </button>
               </div>
-              <p className="mt-1 text-[11px] text-slate-500">
-                Expected folder layout: <code className="rounded bg-slate-100 px-1">D:\Printing Work\&lt;Client&gt;\&lt;Event&gt;\2x2_Flex_Qty5.pdf</code>
-              </p>
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[11px] text-slate-500">
+                  Expected folder layout: <code className="rounded bg-slate-100 px-1">D:\Printing Work\&lt;Client&gt;\&lt;Event&gt;\2x2_Flex_Qty5.pdf</code>
+                </p>
+                <button
+                  type="button"
+                  onClick={handleRemoveSyncedFolder}
+                  disabled={removing || scanning || browsing}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  {removing ? 'Removing...' : 'Remove Synced Folder'}
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-2 gap-3 pt-2">

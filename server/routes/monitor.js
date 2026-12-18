@@ -190,6 +190,59 @@ function createMonitorRouter(db, { broadcast, sseClients, getWatcherStatus }) {
     res.json({ summary, watchFolder: updated.watch_folder, settings: updated });
   });
 
+  router.post('/unsync', (req, res) => {
+    const prevFolder = getAllSettings(db).watch_folder || '';
+    let deletedJobs = 0;
+    let deletedClients = 0;
+
+    db.exec('BEGIN');
+    try {
+      const jobInfo = db.prepare(`
+        DELETE FROM print_jobs
+        WHERE id IN (SELECT DISTINCT job_id FROM job_files)
+      `).run();
+      deletedJobs = jobInfo.changes || 0;
+
+      db.prepare(`
+        DELETE FROM client_events
+        WHERE id NOT IN (SELECT DISTINCT event_id FROM print_jobs WHERE event_id IS NOT NULL)
+          AND id NOT IN (SELECT DISTINCT event_id FROM invoices WHERE event_id IS NOT NULL)
+          AND id NOT IN (SELECT DISTINCT event_id FROM payments WHERE event_id IS NOT NULL)
+      `).run();
+
+      const clientInfo = db.prepare(`
+        DELETE FROM clients
+        WHERE id NOT IN (SELECT DISTINCT client_id FROM print_jobs)
+          AND id NOT IN (SELECT DISTINCT client_id FROM invoices)
+          AND id NOT IN (SELECT DISTINCT client_id FROM payments)
+      `).run();
+      deletedClients = clientInfo.changes || 0;
+
+      setSetting(db, 'watch_folder', 'D:\\Printing Work');
+      db.exec('COMMIT');
+    } catch (err) {
+      try { db.exec('ROLLBACK'); } catch { /* ignore */ }
+      throw err;
+    }
+
+    const updated = getAllSettings(db);
+    addMonitorLog(db, {
+      eventType: 'deleted',
+      filePath: prevFolder,
+      message: `Removed synced folder "${prevFolder}": deleted ${deletedJobs} synced job(s) and ${deletedClients} empty client(s) from website.`,
+    });
+
+    broadcast({ type: 'settings_updated', settings: updated });
+    broadcast({ type: 'scan_complete', summary: { unsynced: true, deletedJobs, deletedClients } });
+    res.json({
+      unsynced: true,
+      deletedJobs,
+      deletedClients,
+      watchFolder: updated.watch_folder,
+      settings: updated,
+    });
+  });
+
   router.post('/notify', (req, res) => {
     broadcast({ type: 'agent_event', payload: req.body || {} });
     res.json({ ok: true });

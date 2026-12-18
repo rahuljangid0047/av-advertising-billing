@@ -8,9 +8,10 @@ import {
   FolderSync,
   Radio,
   RefreshCw,
+  X,
 } from 'lucide-react';
 import { api } from './api';
-import { resyncSavedFolder } from './folderSync';
+import { resyncSavedFolder, clearSavedSyncedFolder } from './folderSync';
 import DashboardTab from './components/DashboardTab';
 import RateMasterTab from './components/RateMasterTab';
 import ClientsLedgerTab from './components/ClientsLedgerTab';
@@ -153,6 +154,24 @@ export default function App() {
     };
   }, [loadAll, monitorStatus?.runtime?.isCloud]);
 
+  const handleUnsyncFromHeader = useCallback(async () => {
+    if (
+      !window.confirm(
+        'Remove synced folder and delete all synced folder jobs/clients from the website? Your original PC files will NOT be deleted.'
+      )
+    ) {
+      return;
+    }
+    setSyncing(true);
+    try {
+      await api.unsyncFolder();
+      await clearSavedSyncedFolder();
+      setSyncedFolderInfo(null);
+    } finally {
+      await loadAll();
+    }
+  }, [loadAll]);
+
   function handleNavigate(tabId, opts = {}) {
     if (opts.status) setJobStatusFilter(opts.status);
     setActiveTab(tabId);
@@ -186,22 +205,35 @@ export default function App() {
 
           <div className="flex items-center gap-2.5">
             {syncedFolderInfo?.folderName && (
-              <button
-                type="button"
-                onClick={handleRefresh}
-                disabled={syncing}
-                title="Re-scan synced folder from this PC"
-                className={`hidden items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition sm:inline-flex ${
+              <div
+                className={`hidden items-center overflow-hidden rounded-full text-xs font-medium sm:inline-flex ${
                   syncedFolderInfo.needsPermission
-                    ? 'bg-amber-100 text-amber-800 ring-1 ring-amber-300 hover:bg-amber-200'
-                    : 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 hover:bg-indigo-100'
+                    ? 'bg-amber-100 text-amber-800 ring-1 ring-amber-300'
+                    : 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200'
                 }`}
               >
-                <FolderSync className="h-3.5 w-3.5" />
-                {syncedFolderInfo.needsPermission
-                  ? `Sync Folder: ${syncedFolderInfo.folderName}`
-                  : `Synced: ${syncedFolderInfo.folderName}`}
-              </button>
+                <button
+                  type="button"
+                  onClick={handleRefresh}
+                  disabled={syncing}
+                  title="Re-scan synced folder from this PC"
+                  className="inline-flex items-center gap-1.5 py-1 pr-2 pl-3 hover:opacity-80 disabled:opacity-50"
+                >
+                  <FolderSync className="h-3.5 w-3.5" />
+                  {syncedFolderInfo.needsPermission
+                    ? `Sync Folder: ${syncedFolderInfo.folderName}`
+                    : `Synced: ${syncedFolderInfo.folderName}`}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleUnsyncFromHeader}
+                  disabled={syncing}
+                  title="Remove synced folder & clear synced data from website"
+                  className="border-l border-current/20 py-1 pr-2.5 pl-1.5 hover:bg-rose-100 hover:text-rose-700 disabled:opacity-50"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
             )}
             <span
               className={`hidden items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium sm:inline-flex ${

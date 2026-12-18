@@ -37,6 +37,8 @@ export default function ClientsLedgerTab({
   const [clientError, setClientError] = useState('');
   const [editingClient, setEditingClient] = useState(false);
   const [clientForm, setClientForm] = useState({ name: '', phone: '', email: '', address: '', gstin: '', notes: '' });
+  const [selectedClientIds, setSelectedClientIds] = useState([]);
+  const [deletingBulk, setDeletingBulk] = useState(false);
 
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [paymentForm, setPaymentForm] = useState({
@@ -54,6 +56,11 @@ export default function ClientsLedgerTab({
       onSelectClient(clients[0].id);
     }
   }, [clients, selectedClientId, onSelectClient]);
+
+  useEffect(() => {
+    const validIds = new Set(clients.map((c) => Number(c.id)));
+    setSelectedClientIds((prev) => prev.filter((id) => validIds.has(Number(id))));
+  }, [clients]);
 
   useEffect(() => {
     if (!selectedClientId) {
@@ -116,11 +123,54 @@ export default function ClientsLedgerTab({
       return;
     }
     await api.deleteClient(c.id);
+    setSelectedClientIds((prev) => prev.filter((id) => Number(id) !== Number(c.id)));
     if (Number(selectedClientId) === Number(c.id)) {
       onSelectClient(null);
       setLedger(null);
     }
     onRefresh();
+  }
+
+  function toggleClientSelected(clientId) {
+    const numId = Number(clientId);
+    setSelectedClientIds((prev) =>
+      prev.includes(numId) ? prev.filter((id) => id !== numId) : [...prev, numId]
+    );
+  }
+
+  function toggleSelectAllFiltered() {
+    const filteredIds = filteredClients.map((c) => Number(c.id));
+    const allSelected =
+      filteredIds.length > 0 && filteredIds.every((id) => selectedClientIds.includes(id));
+    if (allSelected) {
+      const filteredSet = new Set(filteredIds);
+      setSelectedClientIds((prev) => prev.filter((id) => !filteredSet.has(id)));
+    } else {
+      setSelectedClientIds((prev) => Array.from(new Set([...prev, ...filteredIds])));
+    }
+  }
+
+  async function handleBulkDeleteClients() {
+    if (selectedClientIds.length === 0) return;
+    if (
+      !window.confirm(
+        `Delete ${selectedClientIds.length} selected client(s) and all their events, print jobs, payments, and invoices from the website? Original files on disk will NOT be deleted.`
+      )
+    ) {
+      return;
+    }
+    setDeletingBulk(true);
+    try {
+      await api.deleteClients(selectedClientIds);
+      if (selectedClientIds.includes(Number(selectedClientId))) {
+        onSelectClient(null);
+        setLedger(null);
+      }
+      setSelectedClientIds([]);
+      onRefresh();
+    } finally {
+      setDeletingBulk(false);
+    }
   }
 
   async function handleSaveClientDetails(e) {
@@ -208,6 +258,33 @@ export default function ClientsLedgerTab({
               className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-xs focus:border-indigo-500 focus:bg-white focus:outline-none"
             />
           </div>
+          {filteredClients.length > 0 && (
+            <div className="mt-2.5 flex items-center justify-between gap-2 text-xs">
+              <label className="inline-flex cursor-pointer items-center gap-1.5 text-slate-600 select-none">
+                <input
+                  type="checkbox"
+                  checked={
+                    filteredClients.length > 0 &&
+                    filteredClients.every((c) => selectedClientIds.includes(Number(c.id)))
+                  }
+                  onChange={toggleSelectAllFiltered}
+                  className="h-3.5 w-3.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                />
+                <span>Select all ({filteredClients.length})</span>
+              </label>
+              {selectedClientIds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleBulkDeleteClients}
+                  disabled={deletingBulk}
+                  className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+                >
+                  <Trash2 className="h-3 w-3" />
+                  {deletingBulk ? 'Deleting...' : `Delete (${selectedClientIds.length})`}
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="max-h-[680px] divide-y divide-slate-100 overflow-y-auto">
@@ -216,6 +293,7 @@ export default function ClientsLedgerTab({
           ) : (
             filteredClients.map((c) => {
               const active = Number(selectedClientId) === Number(c.id);
+              const checked = selectedClientIds.includes(Number(c.id));
               return (
                 <div
                   key={c.id}
@@ -223,6 +301,14 @@ export default function ClientsLedgerTab({
                     active ? 'bg-indigo-50/80 ring-1 ring-inset ring-indigo-200' : 'hover:bg-slate-50'
                   }`}
                 >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={() => toggleClientSelected(c.id)}
+                    aria-label={`Select ${c.name}`}
+                    className="h-4 w-4 shrink-0 cursor-pointer rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                  />
                   <button
                     type="button"
                     onClick={() => {

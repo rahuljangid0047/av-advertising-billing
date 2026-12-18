@@ -156,6 +156,29 @@ function createClientsRouter(db, broadcast) {
     res.json({ client: updated });
   });
 
+  router.post('/bulk-delete', (req, res) => {
+    const rawIds = Array.isArray(req.body && req.body.ids) ? req.body.ids : [];
+    const ids = Array.from(new Set(rawIds.map((v) => Number(v)).filter((v) => Number.isInteger(v) && v > 0)));
+    if (ids.length === 0) {
+      return res.status(400).json({ error: 'Select at least one client to delete.' });
+    }
+
+    const placeholders = ids.map(() => '?').join(',');
+    let deletedCount = 0;
+    db.exec('BEGIN');
+    try {
+      const info = db.prepare(`DELETE FROM clients WHERE id IN (${placeholders})`).run(...ids);
+      deletedCount = info.changes || 0;
+      db.exec('COMMIT');
+    } catch (err) {
+      try { db.exec('ROLLBACK'); } catch { /* ignore */ }
+      throw err;
+    }
+
+    broadcast({ type: 'clients_deleted', ids });
+    res.json({ deleted: true, deletedCount, ids });
+  });
+
   router.delete('/:id', (req, res) => {
     const id = Number(req.params.id);
     const existing = db.prepare('SELECT * FROM clients WHERE id = ?').get(id);

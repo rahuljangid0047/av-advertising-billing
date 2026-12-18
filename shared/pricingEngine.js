@@ -963,6 +963,9 @@ function refreshExistingJobsFromFilenames(db) {
  * Updates rates & recalculates total_amount on jobs in Jobs & Verification according to Rate Master.
  */
 function recalculateJobsFromRateMaster(db, jobIds = null) {
+  // Re-run filename & AI fuzzy material detection on non-overridden jobs first
+  refreshExistingJobsFromFilenames(db);
+
   let jobs;
   if (Array.isArray(jobIds) && jobIds.length > 0) {
     const placeholders = jobIds.map(() => '?').join(',');

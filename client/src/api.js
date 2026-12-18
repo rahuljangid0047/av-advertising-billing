@@ -46,6 +46,7 @@ export const api = {
   createClient: (body) => request('/api/clients', { method: 'POST', body: JSON.stringify(body) }),
   updateClient: (id, body) => request(`/api/clients/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
   deleteClient: (id) => request(`/api/clients/${id}`, { method: 'DELETE' }),
+  deleteClients: (ids) => request('/api/clients/bulk-delete', { method: 'POST', body: JSON.stringify({ ids }) }),
   getClientLedger: (id) => request(`/api/clients/${id}/ledger`),
   recordPayment: (clientId, body) =>
     request(`/api/clients/${clientId}/payments`, { method: 'POST', body: JSON.stringify(body) }),
@@ -86,6 +87,7 @@ export const api = {
   scanFolder: (body = {}) => request('/api/monitor/scan', { method: 'POST', body: JSON.stringify(body) }),
   browseFolder: (body = {}) => request('/api/monitor/browse-folder', { method: 'POST', body: JSON.stringify(body) }),
   syncBrowserFiles: (body) => request('/api/monitor/sync-browser-files', { method: 'POST', body: JSON.stringify(body) }),
+  unsyncFolder: () => request('/api/monitor/unsync', { method: 'POST' }),
 };
 
 export function createLocalFolderClient({ mode = 'local', agentUrl = 'http://127.0.0.1:4545', agentToken = '' } = {}) {

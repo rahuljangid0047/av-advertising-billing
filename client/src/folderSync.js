@@ -72,6 +72,26 @@ export function saveFolderMeta(meta) {
   }
 }
 
+export async function clearSavedSyncedFolder() {
+  try {
+    localStorage.removeItem(META_KEY);
+  } catch {
+    // ignore storage errors
+  }
+  try {
+    const db = await openSyncDb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).delete(IDB_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // ignore IndexedDB errors
+  }
+}
+
 export function resolveWatchLabel(preferredWatchFolder, folderName) {
   const trimmed = String(preferredWatchFolder || '').trim().replace(/[\\/]+$/, '');
   const base = trimmed.split(/[\\/]+/).pop() || '';

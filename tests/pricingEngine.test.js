@@ -346,3 +346,75 @@ test('Live folder watcher shares SQLite DB with web server and serves built fron
     cleanupTempContext(ctx, agentDb);
   }
 });
+
+test('AI fuzzy material detection, bulk client delete, and unsync folder work end-to-end', async () => {
+  const blackback = parseJobFilename('B 4x6ft blackback 1pcs.tif');
+  assert.equal(blackback.ambiguous, false);
+  assert.equal(blackback.materialType, 'Black Back Flex');
+  assert.equal(blackback.material, 'Flex');
+
+  const matteTypo = parseJobFilename('2x4ft matte fler 2pcs.tif');
+  assert.equal(matteTypo.ambiguous, false);
+  assert.equal(matteTypo.materialType, 'Matte Flex');
+  assert.equal(matteTypo.material, 'Flex');
+
+  const solventTypo = parseJobFilename('A 2x3ft sovletn vinyl sunboard 1pcs.tif');
+  assert.equal(solventTypo.ambiguous, false);
+  assert.equal(solventTypo.materialType, 'Solvent Vinyl with Sunboard');
+  assert.equal(solventTypo.material, 'Vinyl');
+
+  const customTypo = parseJobFilename('2x2ft acylic miror 3pcs.pdf', ['Acrylic Mirror']);
+  assert.equal(customTypo.ambiguous, false);
+  assert.equal(customTypo.materialType, 'Acrylic Mirror');
+
+  const whatsapp = parseJobFilename('WhatsApp Image 2026-11-21 at 22.51.19.jpeg');
+  assert.equal(whatsapp.ambiguous, true);
+  assert.equal(whatsapp.material, '');
+
+  const ctx = createTempContext();
+  const instance = createApp({ dbPath: ctx.dbPath, embedMonitor: false });
+  const server = instance.app.listen(0);
+
+  try {
+    const { port } = server.address();
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    // Sync 3 clients via browser sync
+    const syncRes = await requestJson(baseUrl, 'POST', '/api/monitor/sync-browser-files', {
+      folderName: 'vsb event',
+      watch_folder: 'vsb event',
+      files: [
+        { relativePath: 'vsb event/August 2026/Nov 2026/B 4x6ft blackback 1pcs.tif', size: 1000 },
+        { relativePath: 'vsb event/Dec 2026/Nov 2026/A 2x3ft sovletn vinyl sunboard 1pcs.tif', size: 1000 },
+        { relativePath: 'vsb event/Nov 2026/Nov 2026/2x4ft matte fler 2pcs.tif', size: 1000 },
+      ],
+    });
+    assert.equal(syncRes.status, 200);
+    assert.equal(syncRes.data.summary.created, 3);
+
+    const clientsBefore = await requestJson(baseUrl, 'GET', '/api/clients');
+    assert.equal(clientsBefore.data.clients.length, 3);
+
+    // Bulk delete 2 of the 3 clients
+    const delIds = clientsBefore.data.clients.slice(0, 2).map((c) => c.id);
+    const bulkRes = await requestJson(baseUrl, 'POST', '/api/clients/bulk-delete', { ids: delIds });
+    assert.equal(bulkRes.status, 200);
+    assert.equal(bulkRes.data.deletedCount, 2);
+
+    const clientsAfterBulk = await requestJson(baseUrl, 'GET', '/api/clients');
+    assert.equal(clientsAfterBulk.data.clients.length, 1);
+
+    // Unsync folder removes remaining synced job & client cleanly
+    const unsyncRes = await requestJson(baseUrl, 'POST', '/api/monitor/unsync', {});
+    assert.equal(unsyncRes.status, 200);
+    assert.equal(unsyncRes.data.deletedJobs, 1);
+    assert.equal(unsyncRes.data.deletedClients, 1);
+
+    const clientsFinal = await requestJson(baseUrl, 'GET', '/api/clients');
+    assert.equal(clientsFinal.data.clients.length, 0);
+  } finally {
+    server.close();
+    await instance.close();
+    cleanupTempContext(ctx);
+  }
+});

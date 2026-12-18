@@ -1,5 +1,6 @@
 const path = require('node:path');
 const {
+  MATERIAL_TYPO_ALIASES,
   ALL_MATERIAL_TYPES,
   getCanonicalMaterialType,
   getParentMaterial,
@@ -155,6 +156,152 @@ function tokenizeStem(stem) {
   return ` ${cleaned} `;
 }
 
+const NON_MATERIAL_STOPLIST = new Set([
+  'ft', 'feet', 'foot', 'in', 'inch', 'cm', 'mm', 'px', 'qty', 'pc', 'pcs', 'piece', 'pieces',
+  'sheet', 'sheets', 'no', 'nos', 'copy', 'copies', 'with', 'from', 'and', 'for', 'the', 'of',
+  'img', 'dsc', 'pic', 'pics', 'photo', 'photos', 'file', 'files', 'print', 'printing', 'work',
+  'whatsapp', 'image', 'images', 'unknown', 'at', 'on', 'by', 'to', 'in',
+  'design', 'final', 'new', 'old', 'edit', 'edited', 'frame', 'farme', 'border', 'floor',
+  'box', 'stage', 'welcome', 'entry', 'haldi', 'mehndi', 'mehendi', 'sangeet', 'mayra',
+  'bharat', 'baraat', 'wedding', 'poster', 'enhancer', 'picsart', 'portrait', 'name', 'page',
+  'side', 'left', 'right', 'top', 'bottom', 'date', 'time', 'size', 'data', 'banner',
+  'a', 'b', 'c', 'd', 'e', 'p', 'x', 'am', 'pm',
+]);
+
+// Wait: 'printing' IS part of "Paper Printing", so keep 'printing' ONLY when paired with 'paper',
+// or exclude standalone 'printing' from NON_MATERIAL_STOPLIST? Let's remove 'printing' from stoplist
+// because "Paper Printing" is a real material and standalone "printing" is handled by phrase matching!
+NON_MATERIAL_STOPLIST.delete('printing');
+
+const COMPACT_PHRASE_MAP = new Map(
+  MATERIAL_TYPO_ALIASES.map(([alias, canonical]) => [
+    alias.toLowerCase().replace(/[^a-z0-9]/g, ''),
+    canonical.toLowerCase(),
+  ])
+);
+
+function damerauLevenshtein(a, b) {
+  const m = a.length;
+  const n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+
+  const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+  for (let i = 0; i <= m; i += 1) dp[i][0] = i;
+  for (let j = 0; j <= n; j += 1) dp[0][j] = j;
+
+  for (let i = 1; i <= m; i += 1) {
+    for (let j = 1; j <= n; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      let val = Math.min(
+        dp[i - 1][j] + 1,
+        dp[i][j - 1] + 1,
+        dp[i - 1][j - 1] + cost
+      );
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        val = Math.min(val, dp[i - 2][j - 2] + 1);
+      }
+      dp[i][j] = val;
+    }
+  }
+  return dp[m][n];
+}
+
+function buildFuzzyLookups(candidateMaterials) {
+  const vocab = new Set();
+  const compactMap = new Map(COMPACT_PHRASE_MAP);
+
+  for (const mat of candidateMaterials) {
+    const norm = normalizeMaterial(mat);
+    if (!norm) continue;
+    const canonical = normalizeMaterial(getCanonicalMaterialType(mat));
+    const compactNorm = norm.replace(/[^a-z0-9]/g, '');
+    const compactCanonical = canonical.replace(/[^a-z0-9]/g, '');
+    if (compactNorm.length >= 6 && !compactMap.has(compactNorm)) {
+      compactMap.set(compactNorm, canonical || norm);
+    }
+    if (compactCanonical.length >= 6 && !compactMap.has(compactCanonical)) {
+      compactMap.set(compactCanonical, canonical || norm);
+    }
+
+    const words = (canonical || norm).split(/\s+/);
+    for (const w of words) {
+      if (w.length >= 3 && w !== 'with' && w !== 'and' && w !== 'for' && w !== 'the' && w !== 'one' && w !== 'way') {
+        vocab.add(w);
+      }
+    }
+  }
+
+  return {
+    vocab: Array.from(vocab),
+    compactEntries: Array.from(compactMap.entries()),
+  };
+}
+
+function fuzzyCorrectToken(word, lookups) {
+  if (!word || /^\d+$/.test(word) || word.length < 3) return word;
+  if (NON_MATERIAL_STOPLIST.has(word)) return word;
+  if (lookups.vocab.includes(word)) return word;
+
+  const compactExact = COMPACT_PHRASE_MAP.get(word);
+  if (compactExact) return compactExact;
+
+  // Check concatenated multi-word material names (e.g. blakback -> black back flex, mattefler -> matte flex)
+  if (word.length >= 6) {
+    let bestCompact = null;
+    let bestCompactDist = Infinity;
+    const maxCompactDist = word.length >= 9 ? 2 : 1;
+    for (const [compactKey, expanded] of lookups.compactEntries) {
+      if (Math.abs(word.length - compactKey.length) > maxCompactDist) continue;
+      if (word[0] !== compactKey[0]) continue;
+      const dist = damerauLevenshtein(word, compactKey);
+      if (dist <= maxCompactDist && dist < bestCompactDist) {
+        bestCompactDist = dist;
+        bestCompact = expanded;
+      }
+    }
+    if (bestCompact) return bestCompact;
+  }
+
+  // Check single-word spelling correction (e.g. sovletn -> solvent, fler -> flex, lfex -> flex)
+  let bestWord = null;
+  let bestDist = Infinity;
+  let tie = false;
+
+  for (const v of lookups.vocab) {
+    const maxDist = v.length >= 7 && word.length >= 5 ? 2 : v.length >= 4 && word.length >= 3 ? 1 : 0;
+    if (maxDist === 0) continue;
+    if (Math.abs(word.length - v.length) > maxDist) continue;
+
+    // For short 4-char targets, require same starting letter OR first-two-letter transposition (lfex -> flex)
+    if (v.length === 4) {
+      const sameFirst = word[0] === v[0];
+      const transposedStart = word.length >= 2 && v.length >= 2 && word[0] === v[1] && word[1] === v[0];
+      if (!sameFirst && !transposedStart) continue;
+    } else if (v.length >= 5 && maxDist === 2) {
+      const sameFirst = word[0] === v[0];
+      const transposedStart = word.length >= 2 && word[0] === v[1] && word[1] === v[0];
+      if (!sameFirst && !transposedStart) continue;
+    }
+
+    const dist = damerauLevenshtein(word, v);
+    if (dist <= maxDist) {
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestWord = v;
+        tie = false;
+      } else if (dist === bestDist) {
+        tie = true;
+      }
+    }
+  }
+
+  if (bestWord && !tie) {
+    return bestWord;
+  }
+  return word;
+}
+
 function findMaterialMatches(cleanedStem, candidateMaterials) {
   const uniqueNorm = new Map();
   for (const mat of candidateMaterials) {
@@ -166,23 +313,35 @@ function findMaterialMatches(cleanedStem, candidateMaterials) {
     }
   }
 
-  // Sort longest first so multi-word names like "Foam Board" match before "Foam"
+  // Sort longest first so multi-word names like "Solvent Vinyl with Sunboard" or "Foam Board" match before sub-words
   const sorted = Array.from(uniqueNorm.entries()).sort((a, b) => b[0].length - a[0].length);
   const lowerCleaned = cleanedStem.toLowerCase();
-  const matched = [];
-  let maskedText = lowerCleaned;
 
-  for (const [norm, display] of sorted) {
-    const pattern = new RegExp(`(^|[^a-z0-9])${escapeRegExp(norm)}([^a-z0-9]|$)`, 'i');
-    if (pattern.test(maskedText)) {
-      matched.push({ display, normalized: norm });
-      // Mask out matched phrase so sub-words (e.g. "Flex" inside "Backlit Flex") don't double-match
-      const globalPattern = new RegExp(`(^|[^a-z0-9])${escapeRegExp(norm)}([^a-z0-9]|$)`, 'gi');
-      maskedText = maskedText.replace(globalPattern, '$1   $2');
+  // Build a second normalized form where misspelled/concatenated tokens are AI-corrected
+  const lookups = buildFuzzyLookups(candidateMaterials);
+  const rawTokens = lowerCleaned.match(/[a-z0-9]+/g) || [];
+  const correctedText = rawTokens.length > 0
+    ? ` ${rawTokens.map((tok) => fuzzyCorrectToken(tok, lookups)).join(' ')} `
+    : lowerCleaned;
+
+  // Test fuzzy-corrected text first (prevents partial exact sub-matches like "Vinyl" splitting "sovletn vinyl sunboard")
+  for (const candidateText of [correctedText, lowerCleaned]) {
+    const matched = [];
+    let maskedText = candidateText;
+    for (const [norm, display] of sorted) {
+      const pattern = new RegExp(`(^|[^a-z0-9])${escapeRegExp(norm)}([^a-z0-9]|$)`, 'i');
+      if (pattern.test(maskedText)) {
+        matched.push({ display, normalized: norm });
+        const globalPattern = new RegExp(`(^|[^a-z0-9])${escapeRegExp(norm)}([^a-z0-9]|$)`, 'gi');
+        maskedText = maskedText.replace(globalPattern, '$1   $2');
+      }
+    }
+    if (matched.length > 0) {
+      return matched;
     }
   }
 
-  return matched;
+  return [];
 }
 
 /**
